@@ -8,6 +8,14 @@ import sqlite3
 
 import streamlit as st
 
+[theme]
+base = "light"
+primmaryColor = "#4B7953"
+backgroundColor = "#F7FAF4"
+secondaryBac;groundColor = "#E5EFD9"
+textColor = "#263D2C"
+front = "sans serif"
+
 # ---------- การตั้งค่า ----------
 DB_PATH = Path(__file__).resolve().parent / "data" / "freshkeep.db"
 CATEGORIES = ["อาหารแห้ง", "อาหารสด", "ผัก/ผลไม้", "นมและผลิตภัณฑ์จากนม",
@@ -476,11 +484,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-[theme]
-base = "light"
-primmaryColor = "#4B7953"
-backgroundColor = "#F7FAF4"
-secondaryBac;groundColor = "#E5EFD9"
-textColor = "#263D2C"
-front = "sans serif"
