@@ -57,6 +57,7 @@ def init_db():
         conn.execute("""
             CREATE TABLE IF NOT EXISTS items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_id TEXT NOT NULL DEFAULT 'legacy',
                 name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 mfg TEXT NOT NULL,
@@ -69,37 +70,42 @@ def init_db():
                 CHECK (exp >= mfg), CHECK (quantity > 0)
             )
         """)
+        # Upgrade an existing FreshKeep database without deleting old records.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(items)").fetchall()}
+        if "owner_id" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'legacy'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_items_owner_exp ON items(owner_id, exp)")
 
 
-def load_items():
+def load_items(owner_id):
     with db() as conn:
-        return conn.execute("SELECT * FROM items ORDER BY exp ASC, id DESC").fetchall()
+        return conn.execute("SELECT * FROM items WHERE owner_id = ? ORDER BY exp ASC, id DESC", (owner_id,)).fetchall()
 
 
-def get_item(item_id):
+def get_item(item_id, owner_id):
     with db() as conn:
-        return conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        return conn.execute("SELECT * FROM items WHERE id = ? AND owner_id = ?", (item_id, owner_id)).fetchone()
 
 
-def save_item(data, item_id=None):
+def save_item(data, owner_id, item_id=None):
     fields = ("name", "category", "mfg", "exp", "quantity", "storage", "note", "photo")
     values = tuple(data[key] for key in fields)
     with db() as conn:
         if item_id is None:
             conn.execute("""
-                INSERT INTO items (name, category, mfg, exp, quantity, storage, note, photo)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, values)
+                INSERT INTO items (owner_id, name, category, mfg, exp, quantity, storage, note, photo)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (owner_id,) + values)
         else:
             conn.execute("""
                 UPDATE items SET name=?, category=?, mfg=?, exp=?, quantity=?,
-                storage=?, note=?, photo=? WHERE id=?
-            """, values + (item_id,))
+                storage=?, note=?, photo=? WHERE id=? AND owner_id=?
+            """, values + (item_id, owner_id))
 
 
-def delete_item(item_id):
+def delete_item(item_id, owner_id):
     with db() as conn:
-        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        conn.execute("DELETE FROM items WHERE id = ? AND owner_id = ?", (item_id, owner_id))
 
 
 def today_th():
@@ -179,7 +185,7 @@ def font_css():
     return result
 
 
-def style(dark=False):
+def style():
     st.markdown("<style>" + font_css() + """
     :root {color-scheme:light}
     .stApp {background:#F3F8F0;color:#263B31;}
@@ -252,56 +258,101 @@ def style(dark=False):
       h1{font-size:1.65rem!important}
     }
     </style>""", unsafe_allow_html=True)
+
+
+def theme_style():
+    """High-contrast theme overrides, independent of the device/browser color scheme."""
+    dark = st.session_state.get("dark_mode", False)
     if dark:
-        theme_css = """
-        <style>
-        :root { color-scheme: dark; }
-        .stApp { background:#171F1B !important; color:#E5EEE7 !important; }
-        [data-testid="stHeader"] { background:rgba(23,31,27,.92) !important; }
-        [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"],
-        [data-testid="stPopover"] { background:#222E27 !important; border-color:#3A5143 !important; box-shadow:0 5px 18px #00000020 !important; }
-        h1,h2,h3,h4, .feature-title, .item-title { color:#D9EBDD !important; }
-        p, label, .stMarkdown, [data-testid="stMarkdownContainer"],
-        [data-testid="stCaptionContainer"], .stText, .stRadio, .stCheckbox { color:#D6E2D9 !important; }
-        .hero { background:linear-gradient(110deg,#263D30,#29372D) !important; border-color:#405A48 !important; }
-        .hero strong, .feature-title, .welcome-copy .sub, .wordmark { color:#DDF0DF !important; }
-        .hero p, .feature-desc, .item-meta, .item-dates, .date, .fine { color:#B6C9BA !important; }
-        .brand-icon { background:#304B38 !important; }
-        .item-thumb { background:#304438 !important; }
-        .empty { background:#222E27 !important; border-color:#405747 !important; color:#C5D8CA !important; }
-        .notice { background:#452F2C !important; border-color:#70443E !important; color:#F2C6BD !important; }
-        .pill { filter:brightness(.78) saturate(.9); }
-        .metric { filter:brightness(.76) saturate(.85); }
-        [data-testid="stTextInput"] input, [data-testid="stDateInput"] input,
-        [data-testid="stNumberInput"] input, [data-testid="stTextArea"] textarea, textarea {
-            background:#18221C !important; color:#EDF5EF !important; border-color:#496252 !important;
-            -webkit-text-fill-color:#EDF5EF !important;
+        css = r"""
+        :root { color-scheme: dark !important; }
+        .stApp { background:#151D19 !important; color:#F1F5F0 !important; }
+        .stApp, .stApp p, .stApp span, .stApp label, .stApp li,
+        [data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"] {
+            color:#E7EEE8 !important;
         }
-        [data-baseweb="select"] > div, [data-baseweb="input"] > div,
-        [data-baseweb="textarea"] > div { background:#18221C !important; border-color:#496252 !important; color:#EDF5EF !important; }
-        [data-baseweb="select"] *, [data-baseweb="popover"] *,
-        [role="listbox"] *, [role="option"] { color:#EDF5EF !important; }
-        [data-baseweb="popover"], [data-testid="stDateInput"] [data-baseweb="popover"] { background:#243229 !important; }
-        div[data-testid="stButton"] button, div[data-testid="stFormSubmitButton"] button,
-        div[data-testid="stDownloadButton"] button { background:#293A30 !important; border-color:#58745F !important; color:#E4F0E6 !important; }
-        button[kind="primary"] { background:#477F56 !important; border-color:#477F56 !important; color:#FFFFFF !important; }
-        button[kind="secondary"] { background:#293A30 !important; border-color:#58745F !important; color:#E4F0E6 !important; }
-        [data-testid="stSegmentedControl"] button { background:#243229 !important; color:#DDEBE0 !important; border-color:#496252 !important; }
-        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#426B4B !important; color:#FFFFFF !important; border-color:#79A883 !important; }
-        [data-testid="stAlert"] { background:#29382F !important; color:#E5EEE7 !important; border-color:#4B6753 !important; }
-        [data-testid="stFileUploader"] section { background:#202D25 !important; border-color:#496252 !important; }
-        [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] span { color:#D6E2D9 !important; }
-        hr { border-color:#405747 !important; }
-        </style>
+        h1,h2,h3,h4,[data-testid="stHeader"] h1 { color:#F3F7F2 !important; }
+        [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"],
+        [data-testid="stForm"], [data-testid="stFileUploader"] section {
+            background:#202B25 !important; border-color:#405447 !important; color:#F1F5F0 !important;
+        }
+        .hero { background:linear-gradient(115deg,#263D30,#29372E) !important; border-color:#49634F !important; }
+        .hero strong,.feature-title,.item-title,.wordmark { color:#F0F7EF !important; }
+        .hero p,.feature-desc,.item-meta,.item-dates,.date,.welcome-copy p,
+        .welcome-copy .sub,.fine { color:#C2D2C5 !important; }
+        .empty { background:#202B25 !important; border-color:#526957 !important; color:#DCE9DE !important; }
+        .notice { background:#432C29 !important; border-color:#80534B !important; color:#FFE2DA !important; }
+        [data-testid="stTextInput"] input,[data-testid="stDateInput"] input,
+        [data-testid="stNumberInput"] input,[data-testid="stTextArea"] textarea,
+        .stApp input,.stApp textarea {
+            background:#18221C !important; color:#FFFFFF !important;
+            -webkit-text-fill-color:#FFFFFF !important; border-color:#607967 !important;
+            caret-color:#FFFFFF !important;
+        }
+        [data-baseweb="select"] > div,[data-baseweb="input"],
+        [data-baseweb="textarea"] { background:#18221C !important; border-color:#607967 !important; }
+        [data-baseweb="select"] *,[data-baseweb="popover"] *,[role="listbox"] * { color:#FFFFFF !important; }
+        [data-testid="stRadio"] label,[data-testid="stCheckbox"] label { color:#F0F5F0 !important; }
+        div[data-testid="stButton"] button[kind="secondary"],
+        div[data-testid="stFormSubmitButton"] button[kind="secondary"] {
+            background:#293B30 !important; color:#F3F7F2 !important; border:1px solid #66836D !important;
+        }
+        button[kind="primary"] { background:#397747 !important; color:#FFFFFF !important; }
+        [data-testid="stSegmentedControl"] button { color:#E8F0E9 !important; background:#26352C !important; }
+        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#426B4B !important; color:#FFFFFF !important; }
+        [data-testid="stAlert"] { color:#FFFFFF !important; }
+        [data-testid="stAlert"] p { color:inherit !important; }
+        .item-thumb { background:#304438 !important; }
+        .pill { color:#263B2D !important; }
+        button[kind="primary"] *, [data-testid="stFormSubmitButton"] button[kind="primary"] * { color:#FFFFFF !important; }
+        button[kind="secondary"] * { color:#F3F7F2 !important; }
         """
     else:
-        theme_css = """
-        <style>
-        :root { color-scheme: light; }
-        .stApp { background:#F3F8F0 !important; color:#263B31 !important; }
-        </style>
+        css = r"""
+        :root { color-scheme: light !important; }
+        .stApp { background:#F3F8F0 !important; color:#20392A !important; }
+        .stApp p,.stApp span,.stApp label,.stApp li,
+        [data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"] { color:#294735 !important; }
+        h1,h2,h3,h4 { color:#214D32 !important; }
+        [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"] {
+            background:#FFFFFF !important; border-color:#C7DCC8 !important; color:#20392A !important;
+        }
+        .hero { background:linear-gradient(110deg,#E0EFDB,#F3F7E7) !important; }
+        .hero strong,.feature-title,.item-title,.wordmark { color:#214D32 !important; }
+        .hero p,.feature-desc,.item-meta,.item-dates,.date,.welcome-copy p,
+        .welcome-copy .sub,.fine { color:#425F4B !important; }
+        .empty { background:#FFFFFF !important; color:#355B40 !important; }
+        [data-testid="stTextInput"] input,[data-testid="stDateInput"] input,
+        [data-testid="stNumberInput"] input,[data-testid="stTextArea"] textarea,
+        .stApp input,.stApp textarea {
+            background:#FFFFFF !important; color:#172F20 !important;
+            -webkit-text-fill-color:#172F20 !important; border-color:#78977E !important;
+            caret-color:#172F20 !important;
+        }
+        [data-baseweb="select"] > div,[data-baseweb="input"],
+        [data-baseweb="textarea"] { background:#FFFFFF !important; border-color:#78977E !important; }
+        [data-baseweb="select"] *,[data-baseweb="popover"] *,[role="listbox"] * { color:#172F20 !important; }
+        [data-testid="stRadio"] label,[data-testid="stCheckbox"] label { color:#20392A !important; }
+        div[data-testid="stButton"] button[kind="secondary"] {
+            background:#F3F8F0 !important; color:#214D32 !important; border:1px solid #78977E !important;
+        }
+        [data-testid="stSegmentedControl"] button { color:#294735 !important; }
+        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#DCECDF !important; color:#214D32 !important; }
+        .pill { color:#263B2D !important; }
+        button[kind="primary"] *, [data-testid="stFormSubmitButton"] button[kind="primary"] * { color:#FFFFFF !important; }
+        button[kind="secondary"] * { color:#214D32 !important; }
         """
-    st.markdown(theme_css, unsafe_allow_html=True)
+    st.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
+
+
+def google_login_screen():
+    st.markdown("<div style='text-align:center;padding:2rem 0 1rem'><div style='font-size:48px'>🌿</div><h1>FreshKeep</h1><p>พื้นที่จัดการอาหารส่วนตัวของคุณ</p></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.subheader("เข้าสู่ระบบ / สมัครสมาชิก")
+        st.write("ใช้บัญชี Google เพื่อเริ่มบันทึกอาหาร ข้อมูลของแต่ละบัญชีจะแยกจากกัน")
+        st.button("🌐  Continue with Google", type="primary", width="stretch", on_click=st.login, args=("google",))
+        st.caption("ครั้งแรกที่เข้าใช้งาน ระบบจะสร้างพื้นที่ส่วนตัวให้อัตโนมัติ")
+    st.caption("หากปุ่มเข้าสู่ระบบยังใช้งานไม่ได้ ผู้ดูแลเว็บต้องตั้งค่า Google OAuth ใน Streamlit secrets ก่อน")
 
 
 def markup(content):
@@ -322,7 +373,7 @@ def set_initial_state():
     defaults = {
         "page": "welcome", "nav_page": "home", "edit_id": None,
         "form_version": 0, "days": 3, "display_name": "", "flash": "",
-        "delete_id": None, "dark_mode": False,
+        "delete_id": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -344,15 +395,11 @@ def nav_changed():
 
 
 def header():
-    if st.session_state.page != "settings":
-        toggle_col, _ = st.columns([1, 2])
-        with toggle_col:
-            st.toggle("🌙 โหมดมืด", key="dark_mode", help="เปลี่ยนสีเฉพาะภายใน FreshKeep โดยไม่ต้องปิดโหมดมืดของอุปกรณ์")
-    markup(f"""
-      <div class="brand">
-        <div class="wordmark"><span class="brand-icon">🌿</span>FreshKeep</div>
-        <div class="date">{today_th().strftime("%d/%m/%Y")}</div>
-      </div>""")
+    left, right = st.columns([4, 1])
+    with left:
+        markup(f"""<div class="brand"><div class="wordmark"><span class="brand-icon">🌿</span>FreshKeep</div><div class="date">{today_th().strftime("%d/%m/%Y")}</div></div>""")
+    with right:
+        st.toggle("🌙", key="dark_mode", help="สลับโหมดสว่าง / โหมดมืด")
     st.segmented_control("เมนู", list(NAV), format_func=lambda k: NAV[k],
                          key="nav_page", on_change=nav_changed, label_visibility="collapsed",
                          width="stretch", wrap=True)
@@ -493,7 +540,7 @@ def alerts_page(items):
 
 def form_page(edit=False):
     item_id = st.session_state.edit_id if edit else None
-    item = get_item(item_id) if edit else None
+    item = get_item(item_id, st.session_state.owner_id) if edit else None
     if edit and item is None:
         st.warning("ไม่พบรายการนี้ อาจมีการลบรายการไปแล้ว")
         st.button("กลับไปคลังอาหาร", on_click=go, args=("kitchen",))
@@ -534,7 +581,7 @@ def form_page(edit=False):
                 try:
                     photo = photo_bytes(upload) if upload is not None else (item["photo"] if item and not remove_photo else None)
                     save_item(dict(name=name.strip(), category=category, mfg=mfg.isoformat(), exp=exp.isoformat(),
-                                   quantity=int(quantity), storage=storage, note=note.strip(), photo=photo), item_id)
+                                   quantity=int(quantity), storage=storage, note=note.strip(), photo=photo), st.session_state.owner_id, item_id)
                     st.session_state.flash = "บันทึกข้อมูลเรียบร้อยแล้ว"
                     # The navigation widget has already rendered. Defer its update.
                     st.session_state.pending_page = "kitchen"
@@ -549,7 +596,7 @@ def form_page(edit=False):
             st.warning(f"ยืนยันการลบ “{item['name']}” หรือไม่? การลบนี้ไม่สามารถย้อนกลับได้")
             confirm, cancel = st.columns(2)
             if confirm.button("ยืนยันลบ", type="primary", width="stretch"):
-                delete_item(item["id"])
+                delete_item(item["id"], st.session_state.owner_id)
                 st.session_state.flash = "ลบรายการแล้ว"
                 st.session_state.pending_page = "kitchen"
                 st.rerun()
@@ -571,7 +618,7 @@ def export_csv(items):
     return target.getvalue().encode("utf-8-sig")
 
 
-def import_csv(upload):
+def import_csv(upload, owner_id):
     raw = upload.getvalue()
     if len(raw) > 2 * 1024 * 1024:
         raise ValueError("ไฟล์ CSV ขนาดเกิน 2 MB")
@@ -598,14 +645,14 @@ def import_csv(upload):
     with db() as conn:
         for row in rows:
             exists = conn.execute("""
-                SELECT 1 FROM items WHERE name=? AND category=? AND mfg=? AND exp=?
+                SELECT 1 FROM items WHERE owner_id=? AND name=? AND category=? AND mfg=? AND exp=?
                        AND quantity=? AND storage=? AND note=? LIMIT 1
-            """, row).fetchone()
+            """, (owner_id,) + row).fetchone()
             if not exists:
                 conn.execute("""
-                    INSERT INTO items (name, category, mfg, exp, quantity, storage, note)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, row)
+                    INSERT INTO items (owner_id, name, category, mfg, exp, quantity, storage, note)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (owner_id,) + row)
                 added += 1
     return added, len(rows) - added
 
@@ -613,9 +660,15 @@ def import_csv(upload):
 def settings_page(items):
     st.title("ตั้งค่า")
     with st.container(border=True):
-        st.subheader("ธีมและการแสดงผล")
-        st.toggle("🌙 เปิดโหมดมืด", key="dark_mode", help="เปลี่ยนสีพื้นหลังและข้อความของ FreshKeep เท่านั้น ไม่กระทบการตั้งค่าอุปกรณ์")
-        st.caption("โหมดสว่างใช้โทนเขียวพาสเทลต้นฉบับ ส่วนโหมดมืดใช้พื้นหลังเขียวเข้มและตัวอักษรสีอ่อน")
+        st.subheader("บัญชีผู้ใช้")
+        st.write(f"ลงชื่อเข้าใช้ด้วย Google: **{h(st.session_state.get('user_email', ''))}**")
+        st.caption("รายการอาหารในคลังนี้เป็นข้อมูลส่วนตัวของบัญชีที่กำลังใช้งาน")
+        if st.button("ออกจากระบบ Google", width="stretch"):
+            st.logout()
+    with st.container(border=True):
+        st.subheader("การแสดงผล")
+        st.write("ธีมปัจจุบัน: **" + ("โหมดมืด 🌙" if st.session_state.dark_mode else "โหมดสว่าง ☀️") + "**")
+        st.caption("ใช้ปุ่มสลับธีมบริเวณส่วนบนของเว็บไซต์ ธีมนี้ควบคุมจาก FreshKeep โดยตรง ไม่ขึ้นกับโหมดสีของอุปกรณ์")
     with st.container(border=True):
         st.subheader("การใช้งาน")
         if "_display_name" not in st.session_state:
@@ -635,14 +688,14 @@ def settings_page(items):
         st.caption("นำเข้าจะเพิ่มรายการใหม่โดยข้ามแถวที่ตรงกับรายการเดิม ไม่ลบข้อมูลเดิม และไฟล์ CSV ไม่รวมรูปถ่าย")
         if st.button("นำเข้าข้อมูล", width="stretch", disabled=upload is None):
             try:
-                added, skipped = import_csv(upload)
+                added, skipped = import_csv(upload, st.session_state.owner_id)
                 st.success(f"นำเข้า {added} รายการ ข้ามรายการเดิม {skipped} รายการ")
             except (ValueError, UnicodeError, csv.Error) as exc:
                 st.error(f"นำเข้าไม่สำเร็จ: {exc}")
     with st.container(border=True):
         st.subheader("เกี่ยวกับ FreshKeep")
         st.markdown("ติดตามวันผลิตและวันหมดอายุที่ระบุบนฉลากเท่านั้น ไม่ใช่เครื่องยืนยันว่าอาหารปลอดภัยหรือยังรับประทานได้")
-        st.caption("ข้อมูลเก็บใน SQLite บนเซิร์ฟเวอร์ที่รันแอป รุ่นนี้เป็นคลังอาหารร่วมกัน ไม่มีบัญชีผู้ใช้ หากรันบน Streamlit Community Cloud ควรสำรอง CSV ไว้ เพราะไฟล์อาจหายเมื่อมีการสร้างระบบใหม่")
+        st.caption("ข้อมูลถูกแยกตามบัญชี Google ในฐานข้อมูล SQLite บนเซิร์ฟเวอร์ หากรันบน Streamlit Community Cloud ควรสำรอง CSV ไว้ เพราะไฟล์อาจหายเมื่อมีการสร้างระบบใหม่")
 
 
 
@@ -2311,15 +2364,48 @@ EMBEDDED_ASSETS = {
 # ---------- เริ่มต้นแอป ----------
 init_db()
 set_initial_state()
-style(dark=st.session_state.dark_mode)
-if "pending_page" in st.session_state:
-    go(st.session_state.pop("pending_page"))
-page = st.session_state.page
-if page == "welcome":
-    welcome()
+if "dark_mode" not in st.session_state:
+    st.session_state.dark_mode = False
+style()
+theme_style()
+
+# Google OpenID Connect. Configure [auth] in .streamlit/secrets.toml before deployment.
+try:
+    logged_in = bool(st.user.is_logged_in)
+except Exception:
+    logged_in = False
+
+if not logged_in:
+    google_login_screen()
 else:
+    # Use Google's stable subject identifier, never the display name, as the data owner key.
+    try:
+        owner_id = str(st.user.sub)
+    except Exception:
+        owner_id = str(st.user.get("sub", ""))
+    if not owner_id:
+        st.error("ไม่พบรหัสบัญชี Google ที่จำเป็นต่อการแยกข้อมูล กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่")
+        st.stop()
+    st.session_state.owner_id = owner_id
+    try:
+        st.session_state.user_email = str(st.user.email)
+    except Exception:
+        st.session_state.user_email = "บัญชี Google"
+    try:
+        full_name = str(st.user.name)
+        if full_name and not st.session_state.display_name:
+            st.session_state.display_name = full_name
+    except Exception:
+        pass
+
+    if "pending_page" in st.session_state:
+        go(st.session_state.pop("pending_page"))
+    page = st.session_state.page
+    if page == "welcome":
+        page = "home"
+        st.session_state.page = "home"
     header()
-    items = load_items()
+    items = load_items(st.session_state.owner_id)
     if page == "home":
         home(items)
     elif page == "kitchen":
