@@ -179,7 +179,7 @@ def font_css():
     return result
 
 
-def style():
+def style(dark=False):
     st.markdown("<style>" + font_css() + """
     :root {color-scheme:light}
     .stApp {background:#F3F8F0;color:#263B31;}
@@ -252,6 +252,56 @@ def style():
       h1{font-size:1.65rem!important}
     }
     </style>""", unsafe_allow_html=True)
+    if dark:
+        theme_css = """
+        <style>
+        :root { color-scheme: dark; }
+        .stApp { background:#171F1B !important; color:#E5EEE7 !important; }
+        [data-testid="stHeader"] { background:rgba(23,31,27,.92) !important; }
+        [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"],
+        [data-testid="stPopover"] { background:#222E27 !important; border-color:#3A5143 !important; box-shadow:0 5px 18px #00000020 !important; }
+        h1,h2,h3,h4, .feature-title, .item-title { color:#D9EBDD !important; }
+        p, label, .stMarkdown, [data-testid="stMarkdownContainer"],
+        [data-testid="stCaptionContainer"], .stText, .stRadio, .stCheckbox { color:#D6E2D9 !important; }
+        .hero { background:linear-gradient(110deg,#263D30,#29372D) !important; border-color:#405A48 !important; }
+        .hero strong, .feature-title, .welcome-copy .sub, .wordmark { color:#DDF0DF !important; }
+        .hero p, .feature-desc, .item-meta, .item-dates, .date, .fine { color:#B6C9BA !important; }
+        .brand-icon { background:#304B38 !important; }
+        .item-thumb { background:#304438 !important; }
+        .empty { background:#222E27 !important; border-color:#405747 !important; color:#C5D8CA !important; }
+        .notice { background:#452F2C !important; border-color:#70443E !important; color:#F2C6BD !important; }
+        .pill { filter:brightness(.78) saturate(.9); }
+        .metric { filter:brightness(.76) saturate(.85); }
+        [data-testid="stTextInput"] input, [data-testid="stDateInput"] input,
+        [data-testid="stNumberInput"] input, [data-testid="stTextArea"] textarea, textarea {
+            background:#18221C !important; color:#EDF5EF !important; border-color:#496252 !important;
+            -webkit-text-fill-color:#EDF5EF !important;
+        }
+        [data-baseweb="select"] > div, [data-baseweb="input"] > div,
+        [data-baseweb="textarea"] > div { background:#18221C !important; border-color:#496252 !important; color:#EDF5EF !important; }
+        [data-baseweb="select"] *, [data-baseweb="popover"] *,
+        [role="listbox"] *, [role="option"] { color:#EDF5EF !important; }
+        [data-baseweb="popover"], [data-testid="stDateInput"] [data-baseweb="popover"] { background:#243229 !important; }
+        div[data-testid="stButton"] button, div[data-testid="stFormSubmitButton"] button,
+        div[data-testid="stDownloadButton"] button { background:#293A30 !important; border-color:#58745F !important; color:#E4F0E6 !important; }
+        button[kind="primary"] { background:#477F56 !important; border-color:#477F56 !important; color:#FFFFFF !important; }
+        button[kind="secondary"] { background:#293A30 !important; border-color:#58745F !important; color:#E4F0E6 !important; }
+        [data-testid="stSegmentedControl"] button { background:#243229 !important; color:#DDEBE0 !important; border-color:#496252 !important; }
+        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#426B4B !important; color:#FFFFFF !important; border-color:#79A883 !important; }
+        [data-testid="stAlert"] { background:#29382F !important; color:#E5EEE7 !important; border-color:#4B6753 !important; }
+        [data-testid="stFileUploader"] section { background:#202D25 !important; border-color:#496252 !important; }
+        [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] span { color:#D6E2D9 !important; }
+        hr { border-color:#405747 !important; }
+        </style>
+        """
+    else:
+        theme_css = """
+        <style>
+        :root { color-scheme: light; }
+        .stApp { background:#F3F8F0 !important; color:#263B31 !important; }
+        </style>
+        """
+    st.markdown(theme_css, unsafe_allow_html=True)
 
 
 def markup(content):
@@ -272,7 +322,7 @@ def set_initial_state():
     defaults = {
         "page": "welcome", "nav_page": "home", "edit_id": None,
         "form_version": 0, "days": 3, "display_name": "", "flash": "",
-        "delete_id": None,
+        "delete_id": None, "dark_mode": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -294,6 +344,10 @@ def nav_changed():
 
 
 def header():
+    if st.session_state.page != "settings":
+        toggle_col, _ = st.columns([1, 2])
+        with toggle_col:
+            st.toggle("🌙 โหมดมืด", key="dark_mode", help="เปลี่ยนสีเฉพาะภายใน FreshKeep โดยไม่ต้องปิดโหมดมืดของอุปกรณ์")
     markup(f"""
       <div class="brand">
         <div class="wordmark"><span class="brand-icon">🌿</span>FreshKeep</div>
@@ -558,6 +612,10 @@ def import_csv(upload):
 
 def settings_page(items):
     st.title("ตั้งค่า")
+    with st.container(border=True):
+        st.subheader("ธีมและการแสดงผล")
+        st.toggle("🌙 เปิดโหมดมืด", key="dark_mode", help="เปลี่ยนสีพื้นหลังและข้อความของ FreshKeep เท่านั้น ไม่กระทบการตั้งค่าอุปกรณ์")
+        st.caption("โหมดสว่างใช้โทนเขียวพาสเทลต้นฉบับ ส่วนโหมดมืดใช้พื้นหลังเขียวเข้มและตัวอักษรสีอ่อน")
     with st.container(border=True):
         st.subheader("การใช้งาน")
         if "_display_name" not in st.session_state:
@@ -2252,8 +2310,8 @@ EMBEDDED_ASSETS = {
 
 # ---------- เริ่มต้นแอป ----------
 init_db()
-style()
 set_initial_state()
+style(dark=st.session_state.dark_mode)
 if "pending_page" in st.session_state:
     go(st.session_state.pop("pending_page"))
 page = st.session_state.page
