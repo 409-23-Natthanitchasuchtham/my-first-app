@@ -6,6 +6,9 @@ import csv
 import html
 import io
 import os
+import re
+import hashlib
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -75,6 +78,15 @@ def init_db():
         if "owner_id" not in columns:
             conn.execute("ALTER TABLE items ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'legacy'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_items_owner_exp ON items(owner_id, exp)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
 
 def load_items(owner_id):
@@ -345,14 +357,86 @@ def theme_style():
     st.markdown("<style>" + css + "</style>", unsafe_allow_html=True)
 
 
-def google_login_screen():
-    st.markdown("<div style='text-align:center;padding:2rem 0 1rem'><div style='font-size:48px'>🌿</div><h1>FreshKeep</h1><p>พื้นที่จัดการอาหารส่วนตัวของคุณ</p></div>", unsafe_allow_html=True)
-    with st.container(border=True):
-        st.subheader("เข้าสู่ระบบ / สมัครสมาชิก")
-        st.write("ใช้บัญชี Google เพื่อเริ่มบันทึกอาหาร ข้อมูลของแต่ละบัญชีจะแยกจากกัน")
-        st.button("🌐  Continue with Google", type="primary", width="stretch", on_click=st.login, args=("google",))
-        st.caption("ครั้งแรกที่เข้าใช้งาน ระบบจะสร้างพื้นที่ส่วนตัวให้อัตโนมัติ")
-    st.caption("หากปุ่มเข้าสู่ระบบยังใช้งานไม่ได้ ผู้ดูแลเว็บต้องตั้งค่า Google OAuth ใน Streamlit secrets ก่อน")
+def password_digest(password: str, salt: str) -> str:
+    """Derive a password hash; never store a plaintext password."""
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                               bytes.fromhex(salt), 310_000).hex()
+
+
+def create_account(username: str, password: str):
+    username = username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_ก-๙.-]{3,24}", username):
+        return False, "ชื่อผู้ใช้ต้องมี 3–24 ตัวอักษร ใช้ภาษาไทย อังกฤษ ตัวเลข _ . หรือ - ได้"
+    if len(password) < 8:
+        return False, "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร"
+    salt = secrets.token_bytes(16).hex()
+    digest = password_digest(password, salt)
+    user_id = secrets.token_urlsafe(24)
+    try:
+        with db() as conn:
+            conn.execute("INSERT INTO users (id, username, password_hash, salt) VALUES (?, ?, ?, ?)",
+                         (user_id, username, digest, salt))
+        return True, user_id
+    except sqlite3.IntegrityError:
+        return False, "ชื่อผู้ใช้นี้ถูกใช้แล้ว กรุณาเลือกชื่ออื่น"
+
+
+def authenticate(username: str, password: str):
+    with db() as conn:
+        user = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                            (username.strip(),)).fetchone()
+    if not user:
+        # Perform a dummy derivation to reduce obvious username timing differences.
+        password_digest(password, "00112233445566778899aabbccddeeff")
+        return None
+    candidate = password_digest(password, user["salt"])
+    return user if secrets.compare_digest(candidate, user["password_hash"]) else None
+
+
+def local_login_screen():
+    st.markdown("<div style='text-align:center;padding:1.5rem 0 1rem'><div style='font-size:48px'>🌿</div><h1>FreshKeep</h1><p>พื้นที่จัดการอาหารส่วนตัวของคุณ</p></div>", unsafe_allow_html=True)
+    login_tab, signup_tab = st.tabs(["เข้าสู่ระบบ", "สมัครสมาชิก"])
+    with login_tab:
+        with st.container(border=True):
+            st.subheader("ยินดีต้อนรับกลับมา")
+            with st.form("local_login_form"):
+                username = st.text_input("ชื่อผู้ใช้", max_chars=24, placeholder="กรอกชื่อผู้ใช้")
+                password = st.text_input("รหัสผ่าน", type="password", placeholder="กรอกรหัสผ่าน")
+                submitted = st.form_submit_button("เข้าสู่ระบบ", type="primary", width="stretch")
+            if submitted:
+                user = authenticate(username, password)
+                if user:
+                    st.session_state.auth_user_id = user["id"]
+                    st.session_state.auth_username = user["username"]
+                    st.session_state.owner_id = user["id"]
+                    st.session_state.display_name = user["username"]
+                    st.rerun()
+                else:
+                    st.error("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+    with signup_tab:
+        with st.container(border=True):
+            st.subheader("สร้างบัญชี FreshKeep")
+            st.caption("บัญชีใหม่จะมีคลังอาหารส่วนตัวแยกจากผู้ใช้อื่น")
+            with st.form("local_signup_form"):
+                new_username = st.text_input("ตั้งชื่อผู้ใช้", max_chars=24, placeholder="อย่างน้อย 3 ตัวอักษร")
+                new_password = st.text_input("ตั้งรหัสผ่าน", type="password", placeholder="อย่างน้อย 8 ตัวอักษร")
+                confirm = st.text_input("ยืนยันรหัสผ่าน", type="password")
+                submitted = st.form_submit_button("สมัครสมาชิก", type="primary", width="stretch")
+            if submitted:
+                if new_password != confirm:
+                    st.error("รหัสผ่านและการยืนยันไม่ตรงกัน")
+                else:
+                    ok, result = create_account(new_username, new_password)
+                    if ok:
+                        st.session_state.auth_user_id = result
+                        st.session_state.auth_username = new_username.strip()
+                        st.session_state.owner_id = result
+                        st.session_state.display_name = new_username.strip()
+                        st.success("สมัครสมาชิกสำเร็จ กำลังเข้าสู่ระบบ")
+                        st.rerun()
+                    else:
+                        st.error(result)
+    st.caption("ข้อมูลแต่ละบัญชีจะแยกจากกันโดยอัตโนมัติ · รหัสผ่านถูกแฮชก่อนจัดเก็บ")
 
 
 def markup(content):
@@ -661,10 +745,13 @@ def settings_page(items):
     st.title("ตั้งค่า")
     with st.container(border=True):
         st.subheader("บัญชีผู้ใช้")
-        st.write(f"ลงชื่อเข้าใช้ด้วย Google: **{h(st.session_state.get('user_email', ''))}**")
+        st.write(f"ชื่อผู้ใช้: **{h(st.session_state.get('auth_username', ''))}**")
         st.caption("รายการอาหารในคลังนี้เป็นข้อมูลส่วนตัวของบัญชีที่กำลังใช้งาน")
-        if st.button("ออกจากระบบ Google", width="stretch"):
-            st.logout()
+        if st.button("ออกจากระบบ", width="stretch"):
+            for key in ("auth_user_id", "auth_username", "owner_id", "user_email", "display_name"):
+                st.session_state.pop(key, None)
+            st.session_state.page = "welcome"
+            st.rerun()
     with st.container(border=True):
         st.subheader("การแสดงผล")
         st.write("ธีมปัจจุบัน: **" + ("โหมดมืด 🌙" if st.session_state.dark_mode else "โหมดสว่าง ☀️") + "**")
@@ -695,7 +782,7 @@ def settings_page(items):
     with st.container(border=True):
         st.subheader("เกี่ยวกับ FreshKeep")
         st.markdown("ติดตามวันผลิตและวันหมดอายุที่ระบุบนฉลากเท่านั้น ไม่ใช่เครื่องยืนยันว่าอาหารปลอดภัยหรือยังรับประทานได้")
-        st.caption("ข้อมูลถูกแยกตามบัญชี Google ในฐานข้อมูล SQLite บนเซิร์ฟเวอร์ หากรันบน Streamlit Community Cloud ควรสำรอง CSV ไว้ เพราะไฟล์อาจหายเมื่อมีการสร้างระบบใหม่")
+        st.caption("ข้อมูลถูกแยกตามบัญชีผู้ใช้ในฐานข้อมูล SQLite หากรันบน Streamlit Community Cloud ควรสำรอง CSV ไว้ เพราะไฟล์อาจหายเมื่อมีการสร้างระบบใหม่")
 
 
 
@@ -2369,53 +2456,29 @@ if "dark_mode" not in st.session_state:
 style()
 theme_style()
 
-# Google OpenID Connect. Configure [auth] in .streamlit/secrets.toml before deployment.
-try:
-    logged_in = bool(st.user.is_logged_in)
-except Exception:
-    logged_in = False
+# Built-in local account authentication (no OAuth or external credentials required).
+if not st.session_state.get("auth_user_id"):
+    local_login_screen()
+    st.stop()
 
-if not logged_in:
-    google_login_screen()
-else:
-    # Use Google's stable subject identifier, never the display name, as the data owner key.
-    try:
-        owner_id = str(st.user.sub)
-    except Exception:
-        owner_id = str(st.user.get("sub", ""))
-    if not owner_id:
-        st.error("ไม่พบรหัสบัญชี Google ที่จำเป็นต่อการแยกข้อมูล กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่")
-        st.stop()
-    st.session_state.owner_id = owner_id
-    try:
-        st.session_state.user_email = str(st.user.email)
-    except Exception:
-        st.session_state.user_email = "บัญชี Google"
-    try:
-        full_name = str(st.user.name)
-        if full_name and not st.session_state.display_name:
-            st.session_state.display_name = full_name
-    except Exception:
-        pass
-
-    if "pending_page" in st.session_state:
-        go(st.session_state.pop("pending_page"))
-    page = st.session_state.page
-    if page == "welcome":
-        page = "home"
-        st.session_state.page = "home"
-    header()
-    items = load_items(st.session_state.owner_id)
-    if page == "home":
-        home(items)
-    elif page == "kitchen":
-        kitchen_page(items)
-    elif page == "alerts":
-        alerts_page(items)
-    elif page == "add":
-        form_page()
-    elif page == "edit":
-        form_page(edit=True)
-    elif page == "settings":
-        settings_page(items)
-    markup('<p class="fine">FreshKeep · บันทึกวันที่ตามฉลาก เพื่อจัดการอาหารได้ง่ายขึ้น 🌿</p>')
+st.session_state.owner_id = str(st.session_state.auth_user_id)
+if "pending_page" in st.session_state:
+    go(st.session_state.pop("pending_page"))
+page = st.session_state.page
+if page == "welcome":
+    page = "home"
+    st.session_state.page = "home"
+header()
+items = load_items(st.session_state.owner_id)
+if page == "home":
+    home(items)
+elif page == "kitchen":
+    kitchen_page(items)
+elif page == "alerts":
+    alerts_page(items)
+elif page == "add":
+    form_page()
+elif page == "edit":
+    form_page(edit=True)
+elif page == "settings":
+    settings_page(items)
