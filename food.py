@@ -310,8 +310,33 @@ def theme_style():
             background:#293B30 !important; color:#F3F7F2 !important; border:1px solid #66836D !important;
         }
         button[kind="primary"] { background:#397747 !important; color:#FFFFFF !important; }
-        [data-testid="stSegmentedControl"] button { color:#E8F0E9 !important; background:#26352C !important; }
-        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#426B4B !important; color:#FFFFFF !important; }
+        /* Navigation: force readable contrast on the button AND every nested label node. */
+        [data-testid="stSegmentedControl"] button,
+        [data-testid="stSegmentedControl"] button *,
+        [data-testid="stSegmentedControl"] [role="radiogroup"] button,
+        [data-testid="stSegmentedControl"] [role="radiogroup"] button * {
+            color:#F5FAF5 !important;
+            -webkit-text-fill-color:#F5FAF5 !important;
+            opacity:1 !important;
+            text-shadow:none !important;
+        }
+        [data-testid="stSegmentedControl"] button {
+            background:#293B30 !important;
+            border:1px solid #66836D !important;
+        }
+        [data-testid="stSegmentedControl"] button[aria-pressed="true"],
+        [data-testid="stSegmentedControl"] button[aria-checked="true"] {
+            background:#397747 !important;
+            border-color:#8DBB91 !important;
+        }
+        [data-testid="stSegmentedControl"] button:hover,
+        [data-testid="stSegmentedControl"] button:focus-visible {
+            background:#456B4D !important;
+            outline:2px solid #B8D8BC !important;
+            outline-offset:2px !important;
+        }
+        [data-testid="stSegmentedControl"] button:disabled,
+        [data-testid="stSegmentedControl"] button[disabled] { opacity:1 !important; }
         [data-testid="stAlert"] { color:#FFFFFF !important; }
         [data-testid="stAlert"] p { color:inherit !important; }
         .item-thumb { background:#304438 !important; }
@@ -348,8 +373,28 @@ def theme_style():
         div[data-testid="stButton"] button[kind="secondary"] {
             background:#F3F8F0 !important; color:#214D32 !important; border:1px solid #78977E !important;
         }
-        [data-testid="stSegmentedControl"] button { color:#294735 !important; }
-        [data-testid="stSegmentedControl"] button[aria-pressed="true"] { background:#DCECDF !important; color:#214D32 !important; }
+        [data-testid="stSegmentedControl"] button,
+        [data-testid="stSegmentedControl"] button * {
+            color:#183B25 !important;
+            -webkit-text-fill-color:#183B25 !important;
+            opacity:1 !important;
+            text-shadow:none !important;
+        }
+        [data-testid="stSegmentedControl"] button {
+            background:#FFFFFF !important;
+            border:1px solid #78977E !important;
+        }
+        [data-testid="stSegmentedControl"] button[aria-pressed="true"],
+        [data-testid="stSegmentedControl"] button[aria-checked="true"] {
+            background:#DCECDF !important;
+            border-color:#397747 !important;
+        }
+        [data-testid="stSegmentedControl"] button:hover,
+        [data-testid="stSegmentedControl"] button:focus-visible {
+            background:#CDE3CE !important;
+            outline:2px solid #397747 !important;
+            outline-offset:2px !important;
+        }
         .pill { color:#263B2D !important; }
         button[kind="primary"] *, [data-testid="stFormSubmitButton"] button[kind="primary"] * { color:#FFFFFF !important; }
         button[kind="secondary"] * { color:#214D32 !important; }
@@ -476,6 +521,57 @@ def go(page, item_id=None):
 def nav_changed():
     if st.session_state.nav_page:
         go(st.session_state.nav_page)
+
+
+def render_live_notifications(items):
+    """Show persistent in-app expiry alerts and a toast when the alert set changes."""
+    days = st.session_state.get("days", 3)
+    urgent_items = [
+        item for item in items
+        if status_of(item["exp"], days)[0] in ("expired", "today", "soon")
+    ]
+    # Stable signature prevents the toast from repeating on every ordinary rerun.
+    signature = tuple(sorted(
+        (int(item["id"]), status_of(item["exp"], days)[0]) for item in urgent_items
+    ))
+    previous = st.session_state.get("_last_alert_signature")
+    if signature and signature != previous:
+        st.toast(f"มีอาหาร {len(urgent_items)} รายการที่ควรตรวจสอบวันหมดอายุ", icon="🔔")
+    st.session_state["_last_alert_signature"] = signature
+
+    if not urgent_items:
+        return
+
+    expired = [i for i in urgent_items if status_of(i["exp"], days)[0] == "expired"]
+    today = [i for i in urgent_items if status_of(i["exp"], days)[0] == "today"]
+    soon = [i for i in urgent_items if status_of(i["exp"], days)[0] == "soon"]
+    st.markdown("""<style>
+    .fk-live-alert{border:1px solid #B97835;border-left:6px solid #C47A25;border-radius:14px;
+      padding:13px 16px;margin:8px 0 14px;background:#FFF4DF;color:#563711;}
+    .fk-live-alert strong{color:#563711 !important;font-size:1rem;}
+    .fk-live-alert .fk-alert-detail{color:#684B25 !important;font-size:.9rem;line-height:1.7;}
+    [data-testid="stAppViewContainer"]:has(.fk-live-alert) .fk-live-alert{display:block;}
+    .stApp:has([data-testid="stSegmentedControl"]) .fk-live-alert{max-width:100%;}
+    </style>""", unsafe_allow_html=True)
+    dark = st.session_state.get("dark_mode", False)
+    if dark:
+        st.markdown("""<style>
+        .fk-live-alert{background:#3B3020 !important;border-color:#D6A45B !important;color:#FFF0D5 !important;}
+        .fk-live-alert strong,.fk-live-alert .fk-alert-detail{color:#FFF0D5 !important;}
+        </style>""", unsafe_allow_html=True)
+    labels = []
+    for item in urgent_items[:5]:
+        status, detail = status_of(item["exp"], days)
+        labels.append(f"• {h(item['name'])} — {STATUS[status][0]} ({h(detail)})")
+    if len(urgent_items) > 5:
+        labels.append(f"• และอีก {len(urgent_items) - 5} รายการ")
+    title_parts = []
+    if expired: title_parts.append(f"หมดอายุแล้ว {len(expired)}")
+    if today: title_parts.append(f"หมดอายุวันนี้ {len(today)}")
+    if soon: title_parts.append(f"ใกล้หมดอายุ {len(soon)}")
+    markup('<div class="fk-live-alert"><strong>🔔 แจ้งเตือนวันหมดอายุ · ' + h(" / ".join(title_parts)) + '</strong><div class="fk-alert-detail">' + '<br>'.join(labels) + '</div></div>')
+    st.button("ดูรายการแจ้งเตือนทั้งหมด", key="live_alert_open", width="stretch",
+              on_click=go, args=("alerts",))
 
 
 def header():
@@ -619,7 +715,7 @@ def alerts_page(items):
         empty("ไม่มีรายการในสถานะนี้", "🔔")
     for i in filtered:
         item_card(i, "alerts")
-    st.caption(f"ระบบคำนวณตามวันที่ประเทศไทยและช่วงแจ้งเตือน {st.session_state.days} วัน การแจ้งเตือนจะแสดงเมื่อเปิดหรือรีโหลดเว็บเท่านั้น ไม่ใช่การส่งแจ้งเตือนเข้ามือถือ")
+    st.caption(f"ระบบตรวจสอบวันหมดอายุตามวันที่ประเทศไทย และแสดงแถบแจ้งเตือนบนหน้าเว็บเมื่อมีรายการเข้าเงื่อนไข {st.session_state.days} วัน")
 
 
 def form_page(edit=False):
@@ -2470,6 +2566,7 @@ if page == "welcome":
     st.session_state.page = "home"
 header()
 items = load_items(st.session_state.owner_id)
+render_live_notifications(items)
 if page == "home":
     home(items)
 elif page == "kitchen":
